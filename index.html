@@ -219,7 +219,18 @@
 
 <script>
 // 🚀 1. 특수 위치 매핑
+    // 폐가제 자료 안내 문구 (예약 → 도착 안내 → 2층 대출데스크 수령)
+    const CLOSED_STACK = { floor: 2, ids: ["_2F_desk"], name: "대출데스크 (폐가제 자료)", note: "폐가제 자료입니다. 예약 후 도착 안내를 받으면 2층 대출데스크에서 수령하세요." };
+
     const specialLocations = {
+        // 폐가제 자료: 김호길자료실, 원청이영희자료실, 보존서고 DVD 등. 다른 이름보다 먼저 걸리도록 맨 앞에 둔다
+        "예약 후 대출": CLOSED_STACK,
+        "c2mc": CLOSED_STACK,
+        "c3k": CLOSED_STACK,
+        "c4y": CLOSED_STACK,
+        // 서가에 없는 자료: floor 0 이면 도면을 띄우지 않고 안내 문구만 보여 준다
+        "연구비구입도서": { floor: 0, ids: [], name: "연구비구입도서", note: "연구비구입도서는 도서관 서가에 비치되어 있지 않습니다." },
+
         "신착서가": { floor: 2, ids: ["_2F_new1", "_2F_new2"], name: "신착서가" },
         "영어교양": { floor: 2, ids: ["_2f_Eng"], name: "영어교양" },
         "삼각서가A": { floor: 2, ids: ["_2F_CUA"], name: "삼각서가 A" },
@@ -251,7 +262,13 @@
         "c2sb1": { floor: 2, ids: ["_2F-CollectionA"], name: "원형서가 A" },
         "c4b": { floor: 4, ids: ["_4F_bound"], name: "제본저널" },
         "c4r": { floor: 4, ids: ["_4F_REF"], name: "참고자료" },
-        "c3r": { floor: 3, ids: ["_3F_Reserve"], name: "지정도서" }
+        "c3r": { floor: 3, ids: ["_3F_Reserve"], name: "지정도서" },
+
+        // Primo 소장위치 이름 그대로 들어오는 것들
+        "대출데스크": { floor: 2, ids: ["_2F_desk"], name: "대출데스크" },
+        "Magazine": { floor: 2, ids: ["_2F_Mag"], name: "매거진존" },
+        "Reference": { floor: 4, ids: ["_4F_REF"], name: "참고자료 (4층)" },
+        "Display Shelf D": { floor: 2, ids: ["_2F_CUB"], name: "Display Shelf D (삼각서가 B 옆)" }
     };
 
     // 🚀 2. 3층 단행본 서가 매핑 (앞면/뒷면)
@@ -426,7 +443,8 @@
         // 앞머리에 붙어 온 괄호·세미콜론 등 제거
         const s = cn.toUpperCase().replace(/^[^A-Z]+/, '');
         const m = s.match(/^([A-Z]+)\s*(\d+)(?:\.(\d+))?(.*)$/);
-        if (!m) return s.replace(/\s+/g, '');
+        // 청구기호 형태가 아니면(빈 값, {call_number}, XDV .AR 등) 빈 문자열 → 서가를 찾지 않는다
+        if (!m) return "";
         const parts = [m[1], m[2].padStart(6, '0'), m[3] || ''];
         let rest = m[4];
         for (let i = 0; i < 3; i++) {
@@ -443,6 +461,8 @@
         const params = new URLSearchParams(window.location.search);
         let rawLOC = params.get('loc') || "";
         const rawCN = params.get('cn') || "";
+        // 화면에 넣기 전에 HTML 특수문자를 바꿔 둔다 (주소로 스크립트를 심지 못하게)
+        const safeCN = rawCN.replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
         const status = document.getElementById('status-bar');
 
         let targetFloor = 3;
@@ -467,38 +487,54 @@
             targetFloor = specialLocations[matchedLocKey].floor;
             targetIds = specialLocations[matchedLocKey].ids;
             const displayName = specialLocations[matchedLocKey].name; 
-            status.innerHTML = `✅ 위치 안내: <span style="color:#005a92;">${displayName}</span>`;
+            const note = specialLocations[matchedLocKey].note;
+            if (targetFloor === 0) {
+                status.innerHTML = `ℹ️ ${note}`;
+            } else {
+                status.innerHTML = `✅ 위치 안내: <span style="color:#005a92;">${displayName}</span>` + (note ? `<br>${note}` : '');
+            }
         } 
-        else if (rawCN) {
-            // 🚨 1. 위치(loc) 텍스트에 "4층"이 명시되어 있다면 청구기호 무시하고 최우선으로 4층으로 보냄
+        else {
+            const cnKey = normalizeCN(rawCN);   // 빈 문자열이면 청구기호 형태가 아님
+            const cnText = cnKey ? `<br>📚 청구기호 [${safeCN}]` : '';
+
+            // 🚨 1. 위치(loc)에 층이 적혀 있으면 청구기호보다 층을 우선한다 (4층 · 2층)
             if (cleanLOC.includes('4층') || cleanLOC.includes('4F')) {
                 targetFloor = 4;
-                status.innerHTML = `✅ 위치 안내: 4층 <br>📚 청구기호 [${rawCN}] (세부서가 업데이트 예정)`;
-            } 
-            // 🚨 2. 그 외의 경우(3층이거나 모호한 경우) 3층 서가 매핑 엔진을 돌려봄
-            else {
-                const targetNormalized = normalizeCN(rawCN);
+                status.innerHTML = `✅ 위치 안내: 4층 ${cnText}${cnKey ? ' (세부서가 업데이트 예정)' : ''}`;
+            }
+            else if (cleanLOC.includes('2층') || cleanLOC.includes('2F')) {
+                targetFloor = 2;
+                status.innerHTML = `✅ 위치 안내: 2층 ${cnText}`;
+            }
+            // 🚨 2. 청구기호가 있으면 3층 서가 매핑 엔진을 돌려봄
+            else if (cnKey) {
                 const foundShelf = shelfMapping.find(d => {
                     const startNorm = normalizeCN(d.start);
                     const endNorm = normalizeCN(d.end);
-                    return targetNormalized >= startNorm && targetNormalized <= endNorm;
+                    return cnKey >= startNorm && cnKey <= endNorm;
                 });
 
                 if (cleanLOC.includes('3층') || cleanLOC.includes('3F') || foundShelf) {
                     targetFloor = 3;
                     if (foundShelf) {
                         targetIds.push(foundShelf.id);
-                        status.innerHTML = `✅ 위치 안내: 3층 단행본 <br>📚 청구기호 [${rawCN}] ➡️ <span style="color:#005a92;">${foundShelf.name}</span>`;
+                        status.innerHTML = `✅ 위치 안내: 3층 단행본 <br>📚 청구기호 [${safeCN}] ➡️ <span style="color:#005a92;">${foundShelf.name}</span>`;
                     } else {
-                        status.innerHTML = `❌ 3층 서가 범위 밖입니다: [${rawCN}]`;
+                        status.innerHTML = `❌ 3층 서가 범위 밖입니다: [${safeCN}]`;
                     }
                 } else {
                     targetFloor = 4;
-                    status.innerHTML = `✅ 위치 안내: 4층 <br>📚 청구기호 [${rawCN}] (3층 서가 범위 밖/업데이트 예정)`;
+                    status.innerHTML = `✅ 위치 안내: 4층 <br>📚 청구기호 [${safeCN}] (3층 서가 범위 밖/업데이트 예정)`;
                 }
             }
-        } else {
-            status.innerText = `🔍 일반 도서 혹은 위치 정보 없음`;
+            // 🚨 3. 청구기호가 없거나 형태가 아닌 경우: 서가를 찾지 않는다
+            else if (cleanLOC.includes('3층') || cleanLOC.includes('3F')) {
+                targetFloor = 3;
+                status.innerHTML = `✅ 위치 안내: 3층`;
+            } else {
+                status.innerText = `🔍 일반 도서 혹은 위치 정보 없음`;
+            }
         }
 
         // 🚨 도면(SVG) 하이라이트 출력 로직
